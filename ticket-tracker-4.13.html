@@ -1356,16 +1356,18 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
       all = await reqP(db.transaction('events').objectStore('events').getAll());
     }catch(e){ return; }
     if(!all.length) return;
-    const csv = BOM + csvLine(LOG_HEADER) + all.sort((a,b)=>a.seq-b.seq).map(r=>csvLine(eventRow(r))).join('');
-    const blob = new Blob([csv], {type:'text/csv'});
-    const url = URL.createObjectURL(blob);
+    download(`ticket-work-log-browser-copy-${new Date().toISOString().slice(0,10)}.csv`,
+      BOM + csvLine(LOG_HEADER) + all.sort((a,b)=>a.seq-b.seq).map(r=>csvLine(eventRow(r))).join(''));
+  }
+  function download(name, text){
+    const url = URL.createObjectURL(new Blob([text], {type:'text/csv'}));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ticket-work-log-browser-copy-${new Date().toISOString().slice(0,10)}.csv`;
+    a.download = name;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    setTimeout(()=> URL.revokeObjectURL(url), 1000);
+    a.remove();
+    setTimeout(()=> URL.revokeObjectURL(url), 1000);   // revoking straight away can cancel the download
   }
   function renderLogBar(){
     const bar = document.getElementById('log-bar');
@@ -1528,7 +1530,9 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   // The tracker notes the time every 15 seconds. If much longer than that has gone by, the
   // computer was asleep (or the browser stopped the page), so running tickets are paused at
   // the last time the tracker was awake and the sleep isn't counted. Browsers slow a hidden
-  // tab's clock to about once a minute, well under the 5 minutes needed here.
+  // tab's clock to about once a minute, well under the 5 minutes needed here. A browser that
+  // freezes a background tab to save power (Edge's sleeping tabs) says so with 'resume' when
+  // it wakes the tab; the computer was on all along then, so that gap is not a sleep.
   // ======================================================================================
   var SLEEP_GAP_MS = 5 * 60 * 1000;   // var: checkSlept may run before this line is reached
   var lastAwakeAt = Date.now();
@@ -1573,6 +1577,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
     if(otherTab) loadTickets().then(render).catch(()=>{});
   }
   setInterval(checkSlept, 15000);
+  document.addEventListener('resume', ()=>{ lastAwakeAt = Date.now(); });
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') checkSlept(); });
   async function pauseTicketsLeftRunning(closedAt){
     if(!closedAt || Date.now() - closedAt < REOPEN_GRACE_MS) return 0;
@@ -1643,10 +1648,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   function finishTicket(t){
     t = current(t);
     if(t.status === 'finished') return;
-    if(t.status === 'running'){
-      t.accumulatedMs = elapsedMs(t);
-      t.lastResumeAt = null;
-    }
+    if(t.status === 'running') stopRun(t, Date.now());
     t.status = 'finished';
     t.finishedAt = new Date().toISOString();
     logEvent('ticket_finished', t);
@@ -1662,7 +1664,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
     deleteTicketRecord(id); render();
   }
   function saveEdit(t, customerName, category, complaint){
-    t = tickets.find(x => x.id === t.id) || t; // use the current copy if another tab synced in
+    t = current(t);
     const now = new Date().toISOString();
     const vals = {customerName: customerName.trim(), category: category.trim(), complaint: complaint.trim()};
     t.fieldEditedAt = Object.assign({}, t.fieldEditedAt);
@@ -1678,7 +1680,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   // Competency / Training Readiness: blank until rated, then 0–5. Every change is recorded in the log.
   const COMPETENCY_LEVELS = [0,1,2,3,4,5];
   function setCompetency(t, value){
-    t = tickets.find(x => x.id === t.id) || t;
+    t = current(t);
     const v = value === '' ? null : Number(value);
     if(t.competency === v || (t.competency == null && v == null)) return;
     t.competency = v;
@@ -1750,8 +1752,8 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
         const form = document.createElement('div');
         form.className = 'edit-form';
         form.innerHTML = `
-          <input class="edit-customer" type="text" value="${escapeAttr(t.customerName || '')}" placeholder="Customer name" list="ship-list" autocomplete="off">
-          <input class="edit-category" type="text" value="${escapeAttr(t.category || '')}" placeholder="Category" list="category-list" autocomplete="off">
+          <input class="edit-customer" type="text" value="${escapeHtml(t.customerName || '')}" placeholder="Customer name" list="ship-list" autocomplete="off">
+          <input class="edit-category" type="text" value="${escapeHtml(t.category || '')}" placeholder="Category" list="category-list" autocomplete="off">
           <textarea class="edit-complaint" placeholder="Complaint / issue description">${escapeHtml(t.complaint || '')}</textarea>
         `;
         if(draft && draft.id === t.id){
@@ -1788,7 +1790,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
         <div>
           <div class="card-title">Ticket ${escapeHtml(t.id)}</div>
           <div class="card-agent">Agent: ${escapeHtml(t.agentId)}</div>
-          ${t.customerName ? `<div class="card-customer" title="${escapeAttr(t.customerName)}">Customer: ${escapeHtml(t.customerName)}</div>` : ''}
+          ${t.customerName ? `<div class="card-customer" title="${escapeHtml(t.customerName)}">Customer: ${escapeHtml(t.customerName)}</div>` : ''}
           ${t.category ? `<div class="card-customer">Category: ${escapeHtml(t.category)}</div>` : ''}
         </div>
         <span class="status ${VALID_STATUS.includes(t.status) ? t.status : 'notstarted'}">${escapeHtml(statusLabel(t.status))}</span>
@@ -1887,9 +1889,6 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   function escapeHtml(s){
     return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
-  function escapeAttr(s){
-    return escapeHtml(s);
-  }
 
   // FIX: the old version used (highest current ticket ID + 1). Removing the newest ticket, or
   // the browser clearing its data, made IDs restart and reuse numbers already in the log,
@@ -1966,16 +1965,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
         t.competency == null ? '' : t.competency
       ]);
     });
-    const csv = BOM + rows.map(csvLine).join('');
-    const blob = new Blob([csv], {type:'text/csv'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `tickets-${new Date().toISOString().slice(0,10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    download(`tickets-${new Date().toISOString().slice(0,10)}.csv`, BOM + rows.map(csvLine).join(''));
   });
 
   async function initApp(){
