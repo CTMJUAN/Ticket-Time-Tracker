@@ -49,7 +49,7 @@ input{
   border-radius:8px; background:var(--panel); color:var(--ink); font-size:0.95rem;
 }
 input:focus{outline:2px solid var(--accent); outline-offset:1px;}
-/* v4.13: the tracker's own dropdown for Customer and Category (Edge stopped showing <datalist>) */
+/* v4.13: the tracker's own dropdown for Customer and Category (Edge and Chrome stopped showing <datalist>) */
 .combo-pop{
   position:fixed; z-index:1000; margin:0; padding:4px 0; list-style:none;
   max-height:260px; overflow-y:auto; background:var(--panel); color:var(--ink);
@@ -208,8 +208,6 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   <div class="form-row">
     <input id="category-input" type="text" placeholder="Category" aria-label="Category" data-combo="category" autocomplete="off">
   </div>
-  <datalist id="ship-list"></datalist>
-  <datalist id="category-list"></datalist>
   <div class="form-row">
     <textarea id="complaint-input" placeholder="Complaint / issue description" aria-label="Complaint"></textarea>
   </div>
@@ -296,12 +294,6 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   let activeTab = 'active';
   const intervalIds = {};
 
-  function populateShipList(){
-    const dl = document.getElementById('ship-list');
-    dl.innerHTML = SHIP_NAMES.map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
-  }
-
-
   function loadCategories(){
     try{
       const raw = localStorage.getItem(CATEGORIES_KEY);
@@ -309,17 +301,12 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
     }catch(e){ categories = DEFAULT_CATEGORIES.slice(); }
     if(!categories.length) categories = DEFAULT_CATEGORIES.slice();
     saveCategories();
-    populateCategoryList();
   }
   function saveCategories(){
     try{ localStorage.setItem(CATEGORIES_KEY, JSON.stringify(categories)); }catch(e){}
   }
-  function populateCategoryList(){
-    const dl = document.getElementById('category-list');
-    dl.innerHTML = categories.slice().sort().map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
-  }
   // ---- v4.13: Customer / Category dropdown ----
-  // Edge no longer shows the browser's own <datalist> suggestions, so the tracker draws its own
+  // Edge and Chrome no longer show the browser's own <datalist> suggestions, so the tracker draws its own
   // list. Any input with data-combo="ship" or data-combo="category" gets it, including the edit
   // fields on ticket cards, which are redrawn often (hence one shared popup and delegated events).
   const comboPop = document.createElement('ul');
@@ -427,7 +414,6 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
     if(!categories.some(c => c.toLowerCase() === trimmed.toLowerCase())){
       categories.push(trimmed);
       saveCategories();
-      populateCategoryList();
       if(account) scheduleStateWrite();
     }
   }
@@ -2037,7 +2023,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
         currentAgent = null; renderAgentBadge(); showLogin();
       }else if(document.getElementById('login-overlay').style.display !== 'none'){ renderAuth(); }
     }
-    else if(e.key === CATEGORIES_KEY){ try{ categories = JSON.parse(e.newValue) || categories; }catch(_){} populateCategoryList(); }
+    else if(e.key === CATEGORIES_KEY){ try{ categories = JSON.parse(e.newValue) || categories; }catch(_){} }
   });
 
   document.getElementById('theme-toggle-button').addEventListener('click', toggleTheme);
@@ -2090,7 +2076,6 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
       wipedThisSession = localStorage.getItem(CATEGORIES_KEY) === null && localStorage.getItem(ACCOUNT_KEY) === null;
     }catch(e){ wipedThisSession = true; }
     loadTheme();
-    populateShipList();
     loadCategories();
     loadAccount();
     wireAuthUI();
