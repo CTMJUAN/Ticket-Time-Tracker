@@ -49,6 +49,17 @@ input{
   border-radius:8px; background:var(--panel); color:var(--ink); font-size:0.95rem;
 }
 input:focus{outline:2px solid var(--accent); outline-offset:1px;}
+/* v4.13: the tracker's own dropdown for Customer and Category (Edge stopped showing <datalist>) */
+.combo-pop{
+  position:fixed; z-index:1000; margin:0; padding:4px 0; list-style:none;
+  max-height:260px; overflow-y:auto; background:var(--panel); color:var(--ink);
+  border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,0.18);
+  font-size:0.92rem;
+}
+.combo-pop[hidden]{display:none;}
+.combo-pop li{padding:7px 12px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.combo-pop li.active{background:var(--accent); color:var(--accent-ink);}
+.combo-pop li.empty{color:var(--sub); cursor:default;}
 button{
   font-family:inherit; font-size:0.85rem; border:1px solid var(--line); border-radius:8px;
   padding:7px 14px; cursor:pointer; transition:opacity .15s;
@@ -192,10 +203,10 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   <div class="agent-badge" id="agent-badge" style="margin-bottom:16px;"></div>
 
   <div class="form-row">
-    <input id="customer-input" type="text" placeholder="Customer name" aria-label="Customer name" list="ship-list" autocomplete="off">
+    <input id="customer-input" type="text" placeholder="Customer name" aria-label="Customer name" data-combo="ship" autocomplete="off">
   </div>
   <div class="form-row">
-    <input id="category-input" type="text" placeholder="Category" aria-label="Category" list="category-list" autocomplete="off">
+    <input id="category-input" type="text" placeholder="Category" aria-label="Category" data-combo="category" autocomplete="off">
   </div>
   <datalist id="ship-list"></datalist>
   <datalist id="category-list"></datalist>
@@ -307,6 +318,109 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
     const dl = document.getElementById('category-list');
     dl.innerHTML = categories.slice().sort().map(n => `<option value="${escapeHtml(n)}"></option>`).join('');
   }
+  // ---- v4.13: Customer / Category dropdown ----
+  // Edge no longer shows the browser's own <datalist> suggestions, so the tracker draws its own
+  // list. Any input with data-combo="ship" or data-combo="category" gets it, including the edit
+  // fields on ticket cards, which are redrawn often (hence one shared popup and delegated events).
+  const comboPop = document.createElement('ul');
+  comboPop.className = 'combo-pop';
+  comboPop.id = 'combo-pop';
+  comboPop.setAttribute('role', 'listbox');
+  comboPop.hidden = true;
+  document.body.appendChild(comboPop);
+  let comboInput = null, comboItems = [], comboActive = -1;
+  function comboSource(kind){
+    return kind === 'ship' ? SHIP_NAMES : categories.slice().sort((a, b)=> String(a).localeCompare(String(b)));
+  }
+  function comboMatches(input, filter){
+    const q = filter ? input.value.trim().toLowerCase() : '';
+    const all = comboSource(input.dataset.combo).map(String);
+    if(!q) return all;
+    const starts = [], has = [];
+    for(const n of all){
+      const l = n.toLowerCase();
+      if(l.startsWith(q)) starts.push(n); else if(l.includes(q)) has.push(n);
+    }
+    return starts.concat(has);
+  }
+  // filter: false when the field is clicked or tabbed into (show everything, current value
+  // highlighted); true while typing.
+  function comboOpen(input, filter){
+    comboInput = input;
+    comboItems = comboMatches(input, filter);
+    comboActive = -1;
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-controls', 'combo-pop');
+    comboPop.innerHTML = comboItems.length
+      ? comboItems.map((n, i)=> `<li role="option" data-i="${i}">${escapeHtml(n)}</li>`).join('')
+      : '<li class="empty">No matches — what you type will be used</li>';
+    comboPop.hidden = false;
+    comboPlace();
+    if(!filter){
+      const cur = input.value.trim().toLowerCase();
+      const i = cur ? comboItems.findIndex(n => n.toLowerCase() === cur) : -1;
+      if(i >= 0) comboSetActive(i);
+    }
+  }
+  function comboClose(){
+    if(comboInput) comboInput.setAttribute('aria-expanded', 'false');
+    comboInput = null; comboItems = []; comboActive = -1;
+    comboPop.hidden = true;
+  }
+  function comboPlace(){
+    if(!comboInput) return;
+    if(!comboInput.isConnected){ comboClose(); return; }   // the card was redrawn
+    const r = comboInput.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom, above = r.top;
+    comboPop.style.left = r.left + 'px';
+    comboPop.style.width = r.width + 'px';
+    if(below < 200 && above > below){
+      comboPop.style.top = ''; comboPop.style.bottom = (window.innerHeight - r.top + 4) + 'px';
+      comboPop.style.maxHeight = Math.min(260, above - 12) + 'px';
+    }else{
+      comboPop.style.bottom = ''; comboPop.style.top = (r.bottom + 4) + 'px';
+      comboPop.style.maxHeight = Math.min(260, Math.max(120, below - 12)) + 'px';
+    }
+  }
+  function comboSetActive(i){
+    const lis = comboPop.querySelectorAll('li[data-i]');
+    if(!lis.length) return;
+    comboActive = (i + lis.length) % lis.length;
+    lis.forEach((li, k)=> li.classList.toggle('active', k === comboActive));
+    lis[comboActive].scrollIntoView({block:'nearest'});
+  }
+  function comboPick(i){
+    if(!comboInput || i < 0 || i >= comboItems.length) return;
+    comboInput.value = comboItems[i];
+    comboInput.setSelectionRange(comboInput.value.length, comboInput.value.length);
+    comboClose();
+  }
+  const isCombo = el => el && el.tagName === 'INPUT' && el.dataset && el.dataset.combo;
+  document.addEventListener('focusin', e=>{ if(isCombo(e.target)) comboOpen(e.target, false); else if(comboInput) comboClose(); });
+  document.addEventListener('focusout', e=>{ if(e.target === comboInput) comboClose(); });
+  document.addEventListener('click', e=>{ if(isCombo(e.target) && comboPop.hidden) comboOpen(e.target, false); });
+  document.addEventListener('input', e=>{ if(isCombo(e.target)) comboOpen(e.target, true); });
+  document.addEventListener('keydown', e=>{
+    if(!isCombo(e.target)) return;
+    if(comboPop.hidden || comboInput !== e.target){
+      if(e.key === 'ArrowDown' || (e.altKey && e.key === 'ArrowDown')){ comboOpen(e.target, false); if(comboActive < 0) comboSetActive(0); e.preventDefault(); }
+      return;
+    }
+    if(e.key === 'ArrowDown'){ comboSetActive(comboActive + 1); e.preventDefault(); }
+    else if(e.key === 'ArrowUp'){ comboSetActive(comboActive - 1); e.preventDefault(); }
+    else if(e.key === 'Enter' && comboActive >= 0){ comboPick(comboActive); e.preventDefault(); }
+    else if(e.key === 'Escape'){ comboClose(); e.preventDefault(); }
+    else if(e.key === 'Tab'){ comboClose(); }
+  });
+  // mousedown, not click, and keep focus in the input so focusout doesn't close the list first
+  comboPop.addEventListener('mousedown', e=>{
+    e.preventDefault();
+    const li = e.target.closest('li[data-i]');
+    if(li) comboPick(Number(li.dataset.i));
+  });
+  window.addEventListener('resize', comboPlace);
+  window.addEventListener('scroll', comboPlace, true);
+
   function ensureCategory(name){
     const trimmed = (name || '').trim();
     if(!trimmed) return;
@@ -1712,6 +1826,7 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
   let shownLimit = PAGE_SIZE;
   function render(){
     const list = document.getElementById('ticket-list');
+    if(comboInput && list.contains(comboInput)) comboClose();   // its input is about to be redrawn
     let draft = null;   // v4.8: keep what's typed in an open edit form across redraws
     const openForm = list.querySelector('.edit-form');
     if(openForm && editingId !== null){
@@ -1752,8 +1867,8 @@ textarea:focus{outline:2px solid var(--accent); outline-offset:1px;}
         const form = document.createElement('div');
         form.className = 'edit-form';
         form.innerHTML = `
-          <input class="edit-customer" type="text" value="${escapeHtml(t.customerName || '')}" placeholder="Customer name" list="ship-list" autocomplete="off">
-          <input class="edit-category" type="text" value="${escapeHtml(t.category || '')}" placeholder="Category" list="category-list" autocomplete="off">
+          <input class="edit-customer" type="text" value="${escapeHtml(t.customerName || '')}" placeholder="Customer name" data-combo="ship" autocomplete="off">
+          <input class="edit-category" type="text" value="${escapeHtml(t.category || '')}" placeholder="Category" data-combo="category" autocomplete="off">
           <textarea class="edit-complaint" placeholder="Complaint / issue description">${escapeHtml(t.complaint || '')}</textarea>
         `;
         if(draft && draft.id === t.id){
